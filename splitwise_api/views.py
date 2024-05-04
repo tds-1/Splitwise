@@ -232,7 +232,8 @@ class CreateSingleTransaction(APIView):
         splitwise_obj = request.splitwise_obj
         transaction = request.data
         users = transaction["users"]
-        users.append(request.user.id)
+        if request.data.get("include_self"):
+            users.append(request.user.id)
         per_head_share = float(transaction["cost"]) / len(users)
         per_head_share = round(per_head_share, 2)
         cost = per_head_share * len(users)
@@ -240,7 +241,7 @@ class CreateSingleTransaction(APIView):
         for user in users:
             paid_share = 0
             if request.user.id == user:
-                paid_share = cost
+                continue
             user_share_mapping_list.append(
                 {
                     "id": user,
@@ -248,6 +249,13 @@ class CreateSingleTransaction(APIView):
                     "owed_share": per_head_share,
                 }
             )
+        user_share_mapping_list.append(
+            {
+                "id": request.user.id,
+                "paid_share": cost,
+                "owed_share": per_head_share if request.data.get("include_self") else 0,
+            }
+        )
 
         obj, error = splitwise_obj.create_expense(
             cost, transaction["title"], transaction["groupId"], user_share_mapping_list

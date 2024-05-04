@@ -1,22 +1,27 @@
+import csv
+from datetime import datetime
+from io import StringIO
 from urllib.parse import urlencode
 
 import requests
 from django.conf import settings
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from requests_oauthlib import OAuth2Session
-from datetime import datetime
 from rest_framework import status
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
-import csv
-from io import StringIO
-from .models import SplitwiseTransaction
 
-from .serializers import ExpenseSerializer, GroupSerializer, SplitwiseTransactionSerializer, UserSerializer
 from splitwise_api.decorators import is_authenticated
 
-from .serializers import FriendSerializer, GroupSerializer, UserSerializer
+from .models import SplitwiseTransaction
+from .serializers import (
+    ExpenseSerializer,
+    FriendSerializer,
+    GroupSerializer,
+    SplitwiseTransactionSerializer,
+    UserSerializer,
+)
 
 CLIENT_ID = settings.SPLITWISE_CLIENT_ID
 CLIENT_SECRET = settings.SPLITWISE_CLIENT_SECRET
@@ -68,7 +73,7 @@ class SplitwiseCallbackView(APIView):
             access_token = token_data["access_token"]
             if access_token:
                 return HttpResponseRedirect(
-                    f"{settings.API_HOST}/set_auth_token?access_token={access_token}"
+                    f"{settings.WEB_HOST}/set_auth_token?access_token={access_token}"
                 )
             else:
                 return Response(
@@ -121,10 +126,11 @@ class UserGroupsInfoView(APIView):
                 {"error": "Failed to fetch user group info"}, status=status.HTTP_400_BAD_REQUEST
             )
 
+
 class UploadCsvView(APIView):
     @is_authenticated()
     def post(self, request):
-        csv_file = request.FILES['file'].read().decode('UTF-8')
+        csv_file = request.FILES["file"].read().decode("UTF-8")
         data = StringIO(csv_file)
         reader = csv.DictReader(data)
 
@@ -132,41 +138,51 @@ class UploadCsvView(APIView):
         transactions = []
         vendor = "paytm_bank"
         for row in reader:
-            if vendor ==  "paytm_wallet":
-                date = datetime.strptime(row['Date'], "%d/%m/%Y %H:%M:%S") if row["Date"] else None
+            if vendor == "paytm_wallet":
+                date = datetime.strptime(row["Date"], "%d/%m/%Y %H:%M:%S") if row["Date"] else None
                 if row["Status"] == "SUCCESS":
-                    debit = float(row['Debit']) if row['Debit'] else 0.0
+                    debit = float(row["Debit"]) if row["Debit"] else 0.0
                 else:
                     continue
-                bank_transaction_id = row['Wallet Txn ID']
+                bank_transaction_id = row["Wallet Txn ID"]
                 description = row["Activity"] + row["Comment"]
-            elif vendor ==  "paytm_bank":
-                date = datetime.strptime(row['Date and Time'], "%d-%m-%Y %H:%M:%S") if row["Date and Time"] else None
+            elif vendor == "paytm_bank":
+                date = (
+                    datetime.strptime(row["Date and Time"], "%d-%m-%Y %H:%M:%S")
+                    if row["Date and Time"]
+                    else None
+                )
                 if row["Type"] == "D":
-                    debit = float(row['Amount']) if row['Amount'] else 0.0
+                    debit = float(row["Amount"]) if row["Amount"] else 0.0
                 else:
                     continue
-                bank_transaction_id = row['Reference no']
+                bank_transaction_id = row["Reference no"]
                 description = row["Beneficiary name"]
                 remark = row["Narration"] + row["Remarks"]
-            elif vendor ==  "bob":
+            elif vendor == "bob":
                 print(row.keys())
                 if row["type"].strip() == "Credit":
                     continue
-                date = datetime.strptime(row['Date'], '%d/%m/%Y') if row["Date"] else None
-                debit = float(row['Amount']) if row['Amount'] else 0.0
-                bank_transaction_id = row['Description']
+                date = datetime.strptime(row["Date"], "%d/%m/%Y") if row["Date"] else None
+                debit = float(row["Amount"]) if row["Amount"] else 0.0
+                bank_transaction_id = row["Description"]
                 description = row["Description"]
             else:
-                date = datetime.strptime(row['Date'], '%d/%m/%y').strftime('%Y-%m-%d') if row["Date"] else None
-                debit = float(row['Debit']) if row['Debit'] else 0.0
-                bank_transaction_id = row['Txn']
+                date = (
+                    datetime.strptime(row["Date"], "%d/%m/%y").strftime("%Y-%m-%d")
+                    if row["Date"]
+                    else None
+                )
+                debit = float(row["Debit"]) if row["Debit"] else 0.0
+                bank_transaction_id = row["Txn"]
                 description = row["Description"]
             if debit == 0:
                 continue
 
             existing_transactions = SplitwiseTransaction.objects.filter(
-                bank_transaction_id=bank_transaction_id, bank_transaction_time=date, transaction_amount=debit
+                bank_transaction_id=bank_transaction_id,
+                bank_transaction_time=date,
+                transaction_amount=debit,
             )
             obj, _ = SplitwiseTransaction.objects.get_or_create(
                 bank_transaction_time=date,
@@ -179,9 +195,12 @@ class UploadCsvView(APIView):
             data = SplitwiseTransactionSerializer(obj).data
             transactions.append(data)
 
-            data["existing_transaction"] = existing_transactions.filter(splitwise_transaction_id__isnull=False).exists()
+            data["existing_transaction"] = existing_transactions.filter(
+                splitwise_transaction_id__isnull=False
+            ).exists()
 
         return Response({"result": transactions}, status=status.HTTP_200_OK)
+
 
 class GetTransactions(APIView):
     def get(self, request):
@@ -190,6 +209,7 @@ class GetTransactions(APIView):
         transactions = SplitwiseTransaction.objects.filter(splitwise_user_id=user_id)
         serializer = SplitwiseTransactionSerializer(transactions, many=True)
         return JsonResponse(serializer.data)
+
 
 class UserFriendsInfoView(APIView):
     @is_authenticated()
@@ -204,6 +224,7 @@ class UserFriendsInfoView(APIView):
                 {"error": "Failed to fetch user group info"}, status=status.HTTP_400_BAD_REQUEST
             )
 
+
 class CreateSingleTransaction(APIView):
     @is_authenticated()
     def post(self, request):
@@ -212,7 +233,7 @@ class CreateSingleTransaction(APIView):
         transaction = request.data
         users = transaction["users"]
         users.append(request.user.id)
-        per_head_share = (float(transaction["cost"])/len(users))
+        per_head_share = float(transaction["cost"]) / len(users)
         per_head_share = round(per_head_share, 2)
         cost = per_head_share * len(users)
         user_share_mapping_list = []
@@ -220,13 +241,17 @@ class CreateSingleTransaction(APIView):
             paid_share = 0
             if request.user.id == user:
                 paid_share = cost
-            user_share_mapping_list.append({
-                "id": user,
-                "paid_share": paid_share,
-                "owed_share": per_head_share,
-            })
+            user_share_mapping_list.append(
+                {
+                    "id": user,
+                    "paid_share": paid_share,
+                    "owed_share": per_head_share,
+                }
+            )
 
-        obj, error = splitwise_obj.create_expense(cost, transaction["title"], transaction["groupId"], user_share_mapping_list)
+        obj, error = splitwise_obj.create_expense(
+            cost, transaction["title"], transaction["groupId"], user_share_mapping_list
+        )
         if obj:
             obj, _ = SplitwiseTransaction.objects.get_or_create(
                 bank_transaction_desc=transaction["title"],
@@ -236,10 +261,20 @@ class CreateSingleTransaction(APIView):
                 splitwise_transaction_id=obj.id,
                 meta_data=user_share_mapping_list,
             )
-            return Response({"result": {"transaction":transaction, "success": True, "description": ""}}, status=status.HTTP_200_OK)
+            return Response(
+                {"result": {"transaction": transaction, "success": True, "description": ""}},
+                status=status.HTTP_200_OK,
+            )
         if error:
-            return Response({"result": {"transaction":transaction,  "success": False,"errors": error.errors}}, status=status.HTTP_400_BAD_REQUEST)
-        return Response({"result": {"transaction":transaction, "success": True, "description": ""}}, status=status.HTTP_200_OK)
+            return Response(
+                {"result": {"transaction": transaction, "success": False, "errors": error.errors}},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(
+            {"result": {"transaction": transaction, "success": True, "description": ""}},
+            status=status.HTTP_200_OK,
+        )
+
 
 class CreateBulkTransactions(APIView):
     @is_authenticated()
@@ -258,33 +293,48 @@ class CreateBulkTransactions(APIView):
             user_share_mapping_list = []
             users = transaction["users"]
             users.append(request.user.id)
-            per_head_share = (float(cost)/len(users))
+            per_head_share = float(cost) / len(users)
             per_head_share = round(per_head_share, 2)
             cost = per_head_share * len(users)
             for user in users:
                 paid_share = 0
                 if request.user.id == user:
                     paid_share = cost
-                user_share_mapping_list.append({
-                    "id": user,
-                    "paid_share": paid_share,
-                    "owed_share": per_head_share,
-                })
-            obj, error = splitwise_obj.create_expense(cost, title, group_id, user_share_mapping_list)
+                user_share_mapping_list.append(
+                    {
+                        "id": user,
+                        "paid_share": paid_share,
+                        "owed_share": per_head_share,
+                    }
+                )
+            obj, error = splitwise_obj.create_expense(
+                cost, title, group_id, user_share_mapping_list
+            )
             if obj:
                 splitwise_transaction_id = obj.id
                 bank_transaction_id = transaction["transactionDetails"]["bank_transaction_id"]
-                obj = SplitwiseTransaction.objects.filter(bank_transaction_id=bank_transaction_id).last()
+                obj = SplitwiseTransaction.objects.filter(
+                    bank_transaction_id=bank_transaction_id
+                ).last()
                 obj.splitwise_transaction_id = splitwise_transaction_id
                 obj.meta_data = user_share_mapping_list
                 obj.save()
 
                 splitwise_transaction_id
-                result["success"].append({"transaction":transaction, "success": True, "description": ""})
+                result["success"].append(
+                    {"transaction": transaction, "success": True, "description": ""}
+                )
             if error:
-                result["errors"].append({"transaction":transaction,  "success": False,"errors": error.errors})
+                result["errors"].append(
+                    {"transaction": transaction, "success": False, "errors": error.errors}
+                )
             if not object and not error:
-                result["errors"].append({"transaction":transaction,  "success": False,"errors": "Unknown reason, contact Admin"})
-
+                result["errors"].append(
+                    {
+                        "transaction": transaction,
+                        "success": False,
+                        "errors": "Unknown reason, contact Admin",
+                    }
+                )
 
         return Response({"result": result}, status=status.HTTP_200_OK)

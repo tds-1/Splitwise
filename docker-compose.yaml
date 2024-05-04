@@ -16,6 +16,7 @@ services:
       - DB_USER=${DB_USER}
       - DB_PASSWORD=${DB_PASSWORD}
       - API_HOST=${API_HOST}
+      - WEB_HOST=${WEB_HOST}
       - DB_HOST=db
       - DB_PORT=5432
     depends_on:

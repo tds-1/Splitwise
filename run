@@ -1,5 +1,38 @@
+#!/bin/bash
+
+# set -ex
+
+# Examples:
+# `environment=uat ./run`
+# `environment=staging ./run exec web ash`
+# `./run` => Will run in dev mode
+
+# You can also add `environment` to `.env` file in project directory
+
+# Source env file if it's there
+[[ -f ".env" ]] && source ".env"
+
+environment=${environment-dev}
+
+if [[ ! -z $ENABLE_BUILDKIT ]]; then
+    export DOCKER_BUILDKIT=1
+    export COMPOSE_DOCKER_CLI_BUILD=1
+fi
+
+echo "Running for ${environment} environment..."
+
 function get_base_command () {
-    echo "docker-compose  "
+    case $environment in
+        dev|*local)
+            echo "docker-compose "
+            ;;
+        prod|production)
+            echo "docker-compose -f docker-compose.prod.yml "
+            ;;
+        *)
+            echo "docker-compose  "
+            ;;
+    esac
 }
 
 base_command=$(get_base_command)
@@ -23,11 +56,23 @@ else
             exit 0
             ;;
         shell)
-            eval "$base_command exec web python manage.py shell_plus"
+            eval "$base_command exec web python manage.py shell"
+            exit 0
+            ;;
+        jupyter)
+            eval "$base_command exec web python manage.py shell_plus --notebook"
             exit 0
             ;;
         makemigrations)
             eval "$base_command exec web python manage.py makemigrations $2 $3"
+            exit 0
+            ;;
+        common-services)
+            eval "docker-compose -f docker-compose.common_services.yml up -d --build"
+            exit 0
+            ;;
+        db)
+            eval "docker-compose -f docker-compose.db.yml up -d --build"
             exit 0
             ;;
         *)

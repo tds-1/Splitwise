@@ -1,5 +1,4 @@
 import csv
-from datetime import datetime
 from io import StringIO
 from urllib.parse import urlencode
 
@@ -13,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from splitwise_api.decorators import is_authenticated
+from splitwise_api.openai import OpenAIAPI
 
 from .models import SplitwiseTransaction
 from .serializers import (
@@ -132,72 +132,67 @@ class UploadCsvView(APIView):
     def post(self, request):
         csv_file = request.FILES["file"].read().decode("UTF-8")
         data = StringIO(csv_file)
-        reader = csv.DictReader(data)
+        render = csv.reader(data)
+        rows = []
+        for row in render:
+            rows.append(row)
+        PROMPT = """
+Extract the following information from the given CSV file, include all the transactions in the list. Output should be strictly a JSON list:
+{
+    "transactions": [{
+        "bank_transaction_id": "back transaction id",
+        "bank_transaction_time": "bank transaction time (must be in YYYY-MM-DD HH:MM[:ss[.uuuuuu]][TZ] format.)",
+        "transaction_amount": "transaction amount",
+        "bank_transaction_description": "bank transaction description",
+        "remark": "remark"
+    },
+    {
+        "bank_transaction_id": "PAYTM13212AD",
+        "bank_transaction_time": "2022-01-01 12:00:00",
+        "transaction_amount": "1000.31",
+        "bank_transaction_description": "bank transaction description",
+        "remark": "remark"
+    }]
+}"""
+        formatted_rows = OpenAIAPI().generate_extracted_info(prompt=PROMPT, content=str(rows),)[
+            "response"
+        ]["transactions"]
 
         user_id = request.user.getId()
         transactions = []
-        vendor = "paytm_bank"
-        for row in reader:
-            if vendor == "paytm_wallet":
-                date = datetime.strptime(row["Date"], "%d/%m/%Y %H:%M:%S") if row["Date"] else None
-                if row["Status"] == "SUCCESS":
-                    debit = float(row["Debit"]) if row["Debit"] else 0.0
-                else:
-                    continue
-                bank_transaction_id = row["Wallet Txn ID"]
-                description = row["Activity"] + row["Comment"]
-            elif vendor == "paytm_bank":
-                date = (
-                    datetime.strptime(row["Date and Time"], "%d-%m-%Y %H:%M:%S")
-                    if row["Date and Time"]
-                    else None
-                )
-                if row["Type"] == "D":
-                    debit = float(row["Amount"]) if row["Amount"] else 0.0
-                else:
-                    continue
-                bank_transaction_id = row["Reference no"]
-                description = row["Beneficiary name"]
-                remark = row["Narration"] + row["Remarks"]
-            elif vendor == "bob":
-                print(row.keys())
-                if row["type"].strip() == "Credit":
-                    continue
-                date = datetime.strptime(row["Date"], "%d/%m/%Y") if row["Date"] else None
-                debit = float(row["Amount"]) if row["Amount"] else 0.0
-                bank_transaction_id = row["Description"]
-                description = row["Description"]
-            else:
-                date = (
-                    datetime.strptime(row["Date"], "%d/%m/%y").strftime("%Y-%m-%d")
-                    if row["Date"]
-                    else None
-                )
-                debit = float(row["Debit"]) if row["Debit"] else 0.0
-                bank_transaction_id = row["Txn"]
-                description = row["Description"]
-            if debit == 0:
-                continue
+        for row in formatted_rows:
+            bank_transaction_id = row["bank_transaction_id"]
+            bank_transaction_time = row["bank_transaction_time"]
+            transaction_amount = row["transaction_amount"]
+            bank_transaction_desc = row["bank_transaction_description"]
+            remark = row["remark"]
 
             existing_transactions = SplitwiseTransaction.objects.filter(
                 bank_transaction_id=bank_transaction_id,
-                bank_transaction_time=date,
-                transaction_amount=debit,
+                bank_transaction_time=bank_transaction_time,
+                transaction_amount=transaction_amount,
             )
+            if existing_transactions.exists():
+                data = SplitwiseTransactionSerializer(existing_transactions.last()).data
+                data["existing_transaction"] = existing_transactions.filter(
+                    splitwise_transaction_id__isnull=False
+                ).exists()
+                transactions.append(data)
+                continue
+
             obj, _ = SplitwiseTransaction.objects.get_or_create(
-                bank_transaction_time=date,
-                bank_transaction_desc=description,
+                bank_transaction_time=bank_transaction_time,
+                bank_transaction_desc=bank_transaction_desc,
                 bank_transaction_id=bank_transaction_id,
-                transaction_amount=debit,
+                transaction_amount=transaction_amount,
                 splitwise_user_id=user_id,
                 remark=remark,
             )
             data = SplitwiseTransactionSerializer(obj).data
-            transactions.append(data)
-
             data["existing_transaction"] = existing_transactions.filter(
                 splitwise_transaction_id__isnull=False
             ).exists()
+            transactions.append(data)
 
         return Response({"result": transactions}, status=status.HTTP_200_OK)
 

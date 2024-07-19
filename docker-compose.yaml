@@ -17,6 +17,7 @@ services:
       - DB_PASSWORD=${DB_PASSWORD}
       - API_HOST=${API_HOST}
       - WEB_HOST=${WEB_HOST}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
       - DB_HOST=db
       - DB_PORT=5432
     depends_on:

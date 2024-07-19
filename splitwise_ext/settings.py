@@ -148,6 +148,7 @@ STATIC_URL = "/static/"
 SPLITWISE_CLIENT_ID = os.environ.get("SPLITWISE_CLIENT_ID")
 SPLITWISE_CLIENT_SECRET = os.environ.get("SPLITWISE_CLIENT_SECRET")
 
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
 API_HOST = os.environ.get("API_HOST")
 WEB_HOST = os.environ.get("WEB_HOST")
 DEFAULT_AUTO_FIELD = "django.db.models.AutoField"

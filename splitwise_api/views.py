@@ -1,4 +1,5 @@
 import csv
+import os
 from io import StringIO
 from urllib.parse import urlencode
 
@@ -13,6 +14,7 @@ from rest_framework.views import APIView
 
 from splitwise_api.decorators import is_authenticated
 from splitwise_api.openai import OpenAIAPI
+from splitwise_api.pdf_utility import PdfUtils
 
 from .models import SplitwiseTransaction
 from .serializers import (
@@ -127,74 +129,107 @@ class UserGroupsInfoView(APIView):
             )
 
 
-class UploadCsvView(APIView):
-    @is_authenticated()
-    def post(self, request):
-        csv_file = request.FILES["file"].read().decode("UTF-8")
-        data = StringIO(csv_file)
-        render = csv.reader(data)
-        rows = []
-        for row in render:
-            rows.append(row)
-        PROMPT = """
+def process_batch(batch):
+    PROMPT = """
 Extract the following information from the given CSV file, include all the transactions in the list. Output should be strictly a JSON list:
 {
-    "transactions": [{
-        "bank_transaction_id": "back transaction id",
-        "bank_transaction_time": "bank transaction time (must be in YYYY-MM-DD HH:MM[:ss[.uuuuuu]][TZ] format.)",
-        "transaction_amount": "transaction amount",
-        "bank_transaction_description": "bank transaction description",
-        "remark": "remark"
-    },
-    {
-        "bank_transaction_id": "PAYTM13212AD",
-        "bank_transaction_time": "2022-01-01 12:00:00",
-        "transaction_amount": "1000.31",
-        "bank_transaction_description": "bank transaction description",
-        "remark": "remark"
-    }]
+"transactions": [{
+"bank_transaction_id": "back transaction id",
+"bank_transaction_time": "bank transaction time (must be in YYYY-MM-DD HH:MM[:ss[.uuuuuu]][TZ] format.)",
+"transaction_amount": "transaction amount",
+"bank_transaction_description": "bank transaction description",
+"remark": "remark"
+},
+{
+"bank_transaction_id": "PAYTM13212AD",
+"bank_transaction_time": "2022-01-01 12:00:00",
+"transaction_amount": "1000.31",
+"bank_transaction_description": "bank transaction description",
+"remark": "remark"
+}]
 }"""
-        formatted_rows = OpenAIAPI().generate_extracted_info(prompt=PROMPT, content=str(rows),)[
-            "response"
-        ]["transactions"]
+    formatted_rows = OpenAIAPI().generate_extracted_info(prompt=PROMPT, content=str(batch))[
+        "response"
+    ]["transactions"]
+    return formatted_rows
 
-        user_id = request.user.getId()
-        transactions = []
-        for row in formatted_rows:
-            bank_transaction_id = row["bank_transaction_id"]
-            bank_transaction_time = row["bank_transaction_time"]
-            transaction_amount = row["transaction_amount"]
-            bank_transaction_desc = row["bank_transaction_description"]
-            remark = row["remark"]
 
-            existing_transactions = SplitwiseTransaction.objects.filter(
-                bank_transaction_id=bank_transaction_id,
-                bank_transaction_time=bank_transaction_time,
-                transaction_amount=transaction_amount,
+def process_transaction(row, user_id):
+    bank_transaction_id = row["bank_transaction_id"]
+    bank_transaction_time = row["bank_transaction_time"]
+    transaction_amount = row["transaction_amount"]
+    bank_transaction_desc = row["bank_transaction_description"]
+    remark = row["remark"]
+
+    existing_transactions = SplitwiseTransaction.objects.filter(
+        bank_transaction_id=bank_transaction_id,
+        bank_transaction_time=bank_transaction_time,
+        transaction_amount=transaction_amount,
+    )
+    if existing_transactions.exists():
+        data = SplitwiseTransactionSerializer(existing_transactions.last()).data
+        data["existing_transaction"] = existing_transactions.filter(
+            splitwise_transaction_id__isnull=False
+        ).exists()
+        return data
+
+    obj, _ = SplitwiseTransaction.objects.get_or_create(
+        bank_transaction_time=bank_transaction_time,
+        bank_transaction_desc=bank_transaction_desc,
+        bank_transaction_id=bank_transaction_id,
+        transaction_amount=transaction_amount,
+        splitwise_user_id=user_id,
+        remark=remark,
+    )
+    return SplitwiseTransactionSerializer(obj).data
+
+
+class UploadFileView(APIView):
+    @is_authenticated()
+    def post(self, request):
+        file = request.FILES["file"]
+        file_extension = os.path.splitext(file.name)[1].lower()
+
+        if file_extension == ".csv":
+            transactions = self.process_csv(file, request.user.getId())
+        elif file_extension == ".pdf":
+            transactions = self.process_pdf(file, request.user.getId())
+        else:
+            return Response(
+                {"error": "Unsupported file format"}, status=status.HTTP_400_BAD_REQUEST
             )
-            if existing_transactions.exists():
-                data = SplitwiseTransactionSerializer(existing_transactions.last()).data
-                data["existing_transaction"] = existing_transactions.filter(
-                    splitwise_transaction_id__isnull=False
-                ).exists()
-                transactions.append(data)
-                continue
-
-            obj, _ = SplitwiseTransaction.objects.get_or_create(
-                bank_transaction_time=bank_transaction_time,
-                bank_transaction_desc=bank_transaction_desc,
-                bank_transaction_id=bank_transaction_id,
-                transaction_amount=transaction_amount,
-                splitwise_user_id=user_id,
-                remark=remark,
-            )
-            data = SplitwiseTransactionSerializer(obj).data
-            data["existing_transaction"] = existing_transactions.filter(
-                splitwise_transaction_id__isnull=False
-            ).exists()
-            transactions.append(data)
 
         return Response({"result": transactions}, status=status.HTTP_200_OK)
+
+    def process_csv(self, csv_file, user_id):
+        csv_content = csv_file.read().decode("UTF-8")
+        data = StringIO(csv_content)
+        reader = csv.reader(data)
+        rows = list(reader)
+
+        return self.process_rows(rows, user_id)
+
+    def process_pdf(self, pdf_file, user_id):
+        pdf_content = pdf_file.read()
+        pdf_utils = PdfUtils()
+        extracted_text = pdf_utils.extract_text_from_pdf(pdf_content)
+
+        transactions = self.process_rows([extracted_text], user_id)
+
+        return transactions
+
+    def process_rows(self, rows, user_id):
+        BATCH_SIZE = 50
+        transactions = []
+
+        for i in range(0, len(rows), BATCH_SIZE):
+            batch = rows[i : i + BATCH_SIZE]
+            formatted_batch = process_batch(batch)
+            for row in formatted_batch:
+                transaction = process_transaction(row, user_id)
+                transactions.append(transaction)
+
+        return transactions
 
 
 class GetTransactions(APIView):

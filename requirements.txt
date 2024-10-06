@@ -1,6 +1,10 @@
 Django==3.2.8
 django-cors-headers
 djangorestframework
+google-api-python-client
 openai
+pdf2image
+Pillow
 psycopg2-binary
+PyMuPDF
 splitwise

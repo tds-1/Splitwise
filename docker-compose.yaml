@@ -24,6 +24,7 @@ services:
       - db
     networks:
       - private-network
+    restart: always
 
   db:
     image: postgres
@@ -37,6 +38,7 @@ services:
       - private-network
     ports:
       - "5432:5432"
+    restart: always
 
 volumes:
   db_data:

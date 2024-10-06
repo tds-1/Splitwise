@@ -69,9 +69,7 @@ class CompletionClient:
             }
 
             response = self.client.chat.completions.create(**gpt_data)
-            print(response)
             ai_response_json = self.extract_ai_response(response)
-            print(ai_response_json)
 
             return {"status": "SUCCESS", "response": ai_response_json}
         except Exception as e:

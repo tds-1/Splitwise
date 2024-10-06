@@ -136,14 +136,14 @@ Extract the following information from the given CSV file, include all the trans
 "transactions": [{
 "bank_transaction_id": "back transaction id",
 "bank_transaction_time": "bank transaction time (must be in YYYY-MM-DD HH:MM[:ss[.uuuuuu]][TZ] format.)",
-"transaction_amount": "transaction amount",
+"transaction_amount": "transaction amount, it should be decimal value only",
 "bank_transaction_description": "bank transaction description",
 "remark": "remark"
 },
 {
 "bank_transaction_id": "PAYTM13212AD",
 "bank_transaction_time": "2022-01-01 12:00:00",
-"transaction_amount": "1000.31",
+"transaction_amount": 1000.31,
 "bank_transaction_description": "bank transaction description",
 "remark": "remark"
 }]
@@ -212,9 +212,9 @@ class UploadFileView(APIView):
     def process_pdf(self, pdf_file, user_id):
         pdf_content = pdf_file.read()
         pdf_utils = PdfUtils()
-        extracted_text = pdf_utils.extract_text_from_pdf(pdf_content)
+        extracted_text, pdf_list = pdf_utils.extract_text_from_pdf(pdf_content)
 
-        transactions = self.process_rows([extracted_text], user_id)
+        transactions = self.process_rows(pdf_list, user_id)
 
         return transactions
 

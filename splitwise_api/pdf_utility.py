@@ -51,6 +51,7 @@ class PdfUtils:
 
     @staticmethod
     def extract_text_from_pdf(file_content, direct_convert=False):
+        pdf_list = []
         if direct_convert:
             pdf_text = ""
             pdf_document = fitz.open(stream=file_content, filetype="pdf")
@@ -66,5 +67,6 @@ class PdfUtils:
                 vision = GoogleVision()
                 text, _ = vision.extract_text_vision(image_file)
                 pdf_text += text + "\n"
+                pdf_list.append(text)
 
-        return pdf_text
+        return pdf_text, pdf_list

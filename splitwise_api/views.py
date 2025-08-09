@@ -264,37 +264,56 @@ class CreateSingleTransaction(APIView):
         users = transaction["users"]
         if request.data.get("include_self"):
             users.append(request.user.id)
-        per_head_share = float(transaction["cost"]) / len(users)
-        per_head_share = round(per_head_share, 2)
-        cost = per_head_share * len(users)
+        
+        # Calculate exact split amounts
+        total_cost = float(transaction["cost"])
+        num_users = len(users)
+        per_head_share = round(total_cost / num_users, 2)
+        
+        # Calculate the remainder to adjust the last user's share
+        total_calculated = per_head_share * num_users
+        adjustment = round(total_cost - total_calculated, 2)
+        
         user_share_mapping_list = []
-        for user in users:
-            paid_share = 0
-            if request.user.id == user:
-                continue
+        non_payer_users = [u for u in users if u != request.user.id]
+        
+        # Add shares for non-paying users
+        for idx, user in enumerate(non_payer_users):
+            # Apply adjustment to the last non-payer user
+            owed_amount = per_head_share
+            if idx == len(non_payer_users) - 1 and adjustment != 0 and request.data.get("include_self"):
+                owed_amount = round(per_head_share + adjustment, 2)
+            
             user_share_mapping_list.append(
                 {
                     "id": user,
-                    "paid_share": paid_share,
-                    "owed_share": per_head_share,
+                    "paid_share": 0,
+                    "owed_share": owed_amount,
                 }
             )
+        
+        # Add the payer's share
+        payer_owed_share = per_head_share if request.data.get("include_self") else 0
+        # If payer is included and there are no other users to adjust, adjust payer's share
+        if request.data.get("include_self") and len(non_payer_users) == 0 and adjustment != 0:
+            payer_owed_share = round(per_head_share + adjustment, 2)
+        
         user_share_mapping_list.append(
             {
                 "id": request.user.id,
-                "paid_share": cost,
-                "owed_share": per_head_share if request.data.get("include_self") else 0,
+                "paid_share": total_cost,
+                "owed_share": payer_owed_share,
             }
         )
 
         obj, error = splitwise_obj.create_expense(
-            cost, transaction["title"], transaction["groupId"], user_share_mapping_list
+            total_cost, transaction["title"], transaction["groupId"], user_share_mapping_list
         )
         if obj:
             obj, _ = SplitwiseTransaction.objects.get_or_create(
                 bank_transaction_desc=transaction["title"],
                 splitwise_group_id=transaction["groupId"],
-                transaction_amount=cost,
+                transaction_amount=total_cost,
                 splitwise_user_id=user_id,
                 splitwise_transaction_id=obj.id,
                 meta_data=user_share_mapping_list,
@@ -325,28 +344,43 @@ class CreateBulkTransactions(APIView):
             "success": [],
         }
         for transaction in transactions:
-            cost = transaction["transactionDetails"]["transaction_amount"]
+            total_cost = float(transaction["transactionDetails"]["transaction_amount"])
             title = transaction["transactionDetails"]["bank_transaction_desc"]
             group_id = transaction["group"]
             user_share_mapping_list = []
             users = transaction["users"]
             users.append(request.user.id)
-            per_head_share = float(cost) / len(users)
-            per_head_share = round(per_head_share, 2)
-            cost = per_head_share * len(users)
-            for user in users:
+            
+            # Calculate exact split amounts
+            num_users = len(users)
+            per_head_share = round(total_cost / num_users, 2)
+            
+            # Calculate the remainder to adjust the last user's share
+            total_calculated = per_head_share * num_users
+            adjustment = round(total_cost - total_calculated, 2)
+            
+            # Build user share mapping
+            for idx, user in enumerate(users):
                 paid_share = 0
+                owed_amount = per_head_share
+                
+                # Apply adjustment to the last user
+                if idx == num_users - 1 and adjustment != 0:
+                    owed_amount = round(per_head_share + adjustment, 2)
+                
+                # Set paid_share for the payer
                 if request.user.id == user:
-                    paid_share = cost
+                    paid_share = total_cost
+                    
                 user_share_mapping_list.append(
                     {
                         "id": user,
                         "paid_share": paid_share,
-                        "owed_share": per_head_share,
+                        "owed_share": owed_amount,
                     }
                 )
             obj, error = splitwise_obj.create_expense(
-                cost, title, group_id, user_share_mapping_list
+                total_cost, title, group_id, user_share_mapping_list
             )
             if obj:
                 splitwise_transaction_id = obj.id

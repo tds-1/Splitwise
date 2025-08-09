@@ -308,7 +308,7 @@ class CreateSingleTransaction(APIView):
         )
 
         obj, error = splitwise_obj.create_expense(
-            total_cost, transaction["title"], transaction["groupId"], user_share_mapping_list
+            actual_total_amount, transaction["title"], transaction["groupId"], user_share_mapping_list
         )
         if obj:
             obj, _ = SplitwiseTransaction.objects.get_or_create(

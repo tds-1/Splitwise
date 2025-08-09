@@ -276,7 +276,7 @@ class CreateSingleTransaction(APIView):
         
         user_share_mapping_list = []
         non_payer_users = [u for u in users if u != request.user.id]
-        
+        actual_total_amount = 0
         # Add shares for non-paying users
         for idx, user in enumerate(non_payer_users):
             # Apply adjustment to the last non-payer user
@@ -291,13 +291,14 @@ class CreateSingleTransaction(APIView):
                     "owed_share": owed_amount,
                 }
             )
+            actual_total_amount += owed_amount
         
         # Add the payer's share
         payer_owed_share = per_head_share if request.data.get("include_self") else 0
         # If payer is included and there are no other users to adjust, adjust payer's share
         if request.data.get("include_self") and len(non_payer_users) == 0 and adjustment != 0:
             payer_owed_share = round(per_head_share + adjustment, 2)
-        
+        actual_total_amount += payer_owed_share
         user_share_mapping_list.append(
             {
                 "id": request.user.id,

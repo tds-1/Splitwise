@@ -1,5 +1,3 @@
-version: "3"
-
 services:
   web:
     build: .
@@ -7,7 +5,7 @@ services:
     volumes:
       - .:/code
     ports:
-      - "8000:8000"
+      - "26427:8000"
     environment:
       - SECRET_KEY=your_secret_key
       - SPLITWISE_CLIENT_ID=${SPLITWISE_CLIENT_ID}
@@ -27,7 +25,7 @@ services:
     restart: always
 
   db:
-    image: postgres
+    image: postgres:15
     volumes:
       - db_data:/var/lib/postgresql/data
     environment:
@@ -37,7 +35,7 @@ services:
     networks:
       - private-network
     ports:
-      - "5432:5432"
+      - "5434:5432"
     restart: always
 
 volumes:
